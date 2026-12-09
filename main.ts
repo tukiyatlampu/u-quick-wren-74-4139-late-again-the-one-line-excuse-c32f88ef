@@ -20,8 +20,21 @@ function reject(reason: string): never {
   throw new Error("entry rejected: " + reason);
 }
 
-if (ENTRY.length < 1 || ENTRY.length > CHAR_LIMIT) {
-  reject(`length ${ENTRY.length} is outside the 1-${CHAR_LIMIT} character gate.`);
+// Count grapheme clusters (user-perceived characters), not UTF-16
+// code units: ENTRY.length would over-count combining marks and
+// astral characters against the 140-character cap. The line must
+// also already be in NFC so the bytes written are the canonical
+// form of the text that was counted.
+const graphemes = [
+  ...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(ENTRY),
+];
+if (graphemes.length < 1 || graphemes.length > CHAR_LIMIT) {
+  reject(
+    `length ${graphemes.length} is outside the 1-${CHAR_LIMIT} character gate.`,
+  );
+}
+if (ENTRY !== ENTRY.normalize("NFC")) {
+  reject("entry must be in Unicode NFC normal form.");
 }
 if (ENTRY.includes("\n") || ENTRY.includes("\r")) {
   reject("entry must be a single line with no line breaks.");
@@ -40,6 +53,20 @@ if (fullStops !== 1 || !ENTRY.endsWith(".")) {
 }
 if (/[!?;]/.test(ENTRY)) {
   reject("entry must not contain ! ? or ; — one plain sentence only.");
+}
+// The only whitespace allowed is the single ASCII space: a tab,
+// non-breaking space or other Unicode separator would render as a
+// gap the character count and a plain-text judge may not see.
+if (/[^\S ]/.test(ENTRY) || ENTRY.includes("\u00a0")) {
+  reject("entry must use single ASCII spaces as its only whitespace.");
+}
+// One sentence also means it opens like one (capital letter) and
+// carries no doubled punctuation ("..", ",,") faking a second beat.
+if (!/^\p{Lu}/u.test(ENTRY)) {
+  reject("entry must start with a capital letter.");
+}
+if (/([.,])\1/.test(ENTRY)) {
+  reject("entry must not contain doubled . or , punctuation.");
 }
 
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
